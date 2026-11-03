@@ -53,7 +53,8 @@ def reindex_collection(client, settings):
 
 def load_embedding_model(settings):
     logger.info("Loading embedding model...")
-    return SentenceTransformer(settings.embedding_model)
+    return SentenceTransformer(settings.embedding_model,
+                               cache_folder=settings.model_cache_dir)
 
 
 def ingest_documents(client, model, settings):

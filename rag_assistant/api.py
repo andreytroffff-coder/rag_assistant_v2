@@ -35,7 +35,8 @@ client = qdrant_client.QdrantClient(
 )
 
 embedding_model = SentenceTransformer(
-    settings.embedding_model
+    settings.embedding_model,
+    cache_folder=settings.model_cache_dir
 )
 
 class QuestionRequest(BaseModel):

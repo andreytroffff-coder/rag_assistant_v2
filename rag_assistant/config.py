@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     chunk_overlap: int = 20
     top_k: int = 5
     min_score: float = 0.5
+    model_cache_dir: str = "./model_cache"
 
     class Config:
         env_file = ".env"
