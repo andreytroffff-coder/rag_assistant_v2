@@ -1,293 +1,297 @@
 # RAG Assistant
 
-RAG Assistant - это Python-проект для ответов на вопросы по локальным
-документам. Проект загружает файлы из `rag_assistant/docs`, разбивает текст на
-чанки, создает embeddings, сохраняет их в Qdrant, ищет релевантный контекст по
-вопросу пользователя и генерирует ответ через Groq/OpenAI-compatible LLM API.
+RAG Assistant — локальный проект для поиска по документам и генерации ответов
+через LLM. Используются FastAPI, Qdrant, sentence-transformers и
+OpenAI-compatible API Groq.
 
-Проект подходит как учебный portfolio-проект для Junior AI Automation / AI
-Engineer: в нем есть ingestion, chunking, vector database, semantic search,
-CLI-команды, HTTP API и Docker Compose для инфраструктуры.
+В проекте есть:
 
-## Что Делает Проект
+- загрузка документов из 'rag_assistant/docs';
+- chunking и embeddings;
+- dense search, BM25 и hybrid search;
+- RRF-объединение результатов;
+- optional reranking через 'BAAI/bge-reranker-v2-m3';
+- CLI, FastAPI API и простой web-интерфейс;
+- Docker Compose для FastAPI и Qdrant;
+- evaluation-набор из 30 вопросов с 'Recall@k' и 'MRR'.
 
-- Загружает локальные документы из `rag_assistant/docs`.
-- Очищает текст от лишних пробелов и переносов.
-- Разбивает документы на чанки с overlap.
-- Создает embeddings через `sentence-transformers`.
-- Сохраняет в Qdrant vector + payload: `text`, `source`, `chunk_id`.
-- Ищет релевантные чанки по вопросу пользователя.
-- Собирает контекст из найденных чанков.
-- Генерирует ответ через LLM.
-- Выводит ответ и источники через CLI.
-- Предоставляет HTTP API на FastAPI.
+## Структура проекта
 
-## Архитектура RAG
+~~~text
+.
+├── Dockerfile
+├── docker-compose.yml
+├── requirements.txt
+├── evaluation/
+│   ├── questions.json
+│   └── evaluate_retrieval.py
+└── rag_assistant/
+    ├── api.py
+    ├── config.py
+    ├── ingest.py
+    ├── llm.py
+    ├── main.py
+    ├── retriever.py
+    ├── runtime.py
+    ├── static/index.html
+    └── docs/
+~~~
 
-```text
-Документы
-   |
-   v
-Загрузка и очистка текста
-   |
-   v
-Chunking с overlap
-   |
-   v
-Embedding model
-   |
-   v
-Qdrant vector database
-   |
-   v
-Вопрос пользователя -> embedding вопроса -> semantic search
-   |
-   v
-Релевантные чанки + metadata
-   |
-   v
-Prompt: вопрос + найденный контекст
-   |
-   v
-LLM-ответ
-```
+## Архитектура
 
-## Основные Файлы
+~~~text
+Документы → очистка → chunking
+                       ├── dense embeddings → Qdrant
+                       └── текстовый payload → BM25
 
-- `main.py` - CLI-команды `ingest`, `ask`, `reindex`.
-- `api.py` - FastAPI HTTP API: `/health`, `/ask`, `/reindex`.
-- `config.py` - настройки проекта из `.env`.
-- `ingest.py` - загрузка документов, очистка, chunking, embeddings, upload в Qdrant.
-- `retriever.py` - embedding вопроса и поиск в Qdrant.
-- `llm.py` - сбор контекста, генерация ответа и извлечение источников.
-- `docs/` - локальные документы для индексации.
+Вопрос → dense search + BM25 → RRF fusion → optional reranker → top-k → LLM
+~~~
 
-## Стек Технологий
+## Режимы поиска
 
-- Python
-- FastAPI
-- Uvicorn
-- Qdrant
-- Docker Compose
-- Sentence Transformers
-- OpenAI Python SDK
-- Groq OpenAI-compatible API
-- Pydantic Settings
-- python-dotenv
+### Dense
 
-## Быстрый Старт
+Семантический поиск по embeddings. Находит фрагменты, близкие по смыслу, даже
+если формулировка вопроса отличается от текста документа.
 
-```bash
-docker compose up -d
-pip install -r requirements.txt
-python -m rag_assistant.main ingest
-python -m rag_assistant.main ask "что такое FastAPI?"
-```
+### BM25
 
-## Запуск Qdrant
+Лексический поиск по словам. Полезен для точных терминов, названий файлов,
+параметров конфигурации и имён API.
 
-Qdrant запускается через `docker-compose.yml`:
+### Hybrid
 
-```bash
-docker compose up -d
-```
+Объединяет dense и BM25 через Reciprocal Rank Fusion. Это основной режим
+проекта: он учитывает и смысл вопроса, и точные совпадения слов.
 
-Qdrant будет доступен по адресу:
+### Hybrid + Reranker
 
-```text
-http://localhost:6333
-```
+Сначала выполняет hybrid search, затем пересортировывает кандидатов моделью
+'BAAI/bge-reranker-v2-m3'. Режим обычно точнее, но медленнее на CPU.
 
-Остановить Qdrant:
+По умолчанию используется 'hybrid', чтобы обычный запрос не загружал крупную
+reranker-модель.
 
-```bash
-docker compose down
-```
+## Настройка окружения
 
-Данные сохраняются в Docker volume `qdrant_storage`, поэтому база не исчезает
-после обычного перезапуска контейнера.
+Создайте '.env' в корне проекта:
 
-## Настройка `.env`
-
-Создайте `.env` в корне проекта. Пример лежит в `rag_assistant/.env.example`:
-
-```env
+~~~env
 QDRANT_HOST=localhost
 QDRANT_PORT=6333
-EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
-COLLECTION_NAME=rag_assistant_docs
+EMBEDDING_MODEL=all-MiniLM-L6-v2
+COLLECTION_NAME=docs
 LLM_API_KEY=your_api_key_here
 MODEL_NAME=openai/gpt-oss-20b
-```
+MODEL_CACHE_DIR=./model_cache
+RETRIEVAL_MODE=hybrid
+~~~
 
-Важно:
+Не добавляйте '.env' в Git. Модели сохраняются в 'model_cache', чтобы не
+скачиваться заново при каждом запуске.
 
-- `LLM_API_KEY` - API key для Groq.
-- Не коммитьте `.env` в GitHub.
-- Если меняете `EMBEDDING_MODEL`, проверьте, что `vector_size` соответствует размерности embeddings.
+Основные параметры retrieval находятся в 'rag_assistant/config.py':
 
-## Индексация Документов
+~~~python
+retrieval_mode = "hybrid"
+retrieval_top_k = 15
+final_top_k = 5
+dense_weight = 0.6
+bm25_weight = 0.4
+rrf_k = 60
+reranker_model = "BAAI/bge-reranker-v2-m3"
+~~~
+
+## Запуск через Docker
+
+~~~bash
+docker compose up -d
+~~~
+
+Web-интерфейс:
+
+~~~text
+http://localhost:8000/
+~~~
+
+Swagger:
+
+~~~text
+http://localhost:8000/docs
+~~~
+
+Проверка контейнеров и логов:
+
+~~~bash
+docker compose ps
+docker compose logs -f api
+~~~
+
+Остановка:
+
+~~~bash
+docker compose down
+~~~
+
+В development-режиме 'rag_assistant', 'evaluation' и 'model_cache' подключены
+в контейнер через volumes. После изменения Python или HTML-файлов достаточно:
+
+~~~bash
+docker compose restart api
+~~~
+
+После изменения 'Dockerfile' или 'requirements.txt':
+
+~~~bash
+docker compose build api
+docker compose up -d
+~~~
+
+## Web-интерфейс
+
+Frontend находится в 'rag_assistant/static/index.html' и доступен через '/'.
+Он позволяет:
+
+- задать вопрос;
+- выбрать Dense, BM25, Hybrid или Hybrid + Reranker;
+- увидеть ответ и источники;
+- увидеть время полного запроса;
+- проверить состояние API;
+- переиндексировать документы.
+
+Таймер измеряет путь:
+
+~~~text
+браузер → FastAPI → retrieval → LLM → браузер
+~~~
+
+Кнопка переиндексации пересоздаёт коллекцию Qdrant и загружает документы из
+'rag_assistant/docs'. В production этот endpoint нужно закрыть авторизацией.
+
+## Индексация документов
 
 Положите документы в:
 
-```text
+~~~text
 rag_assistant/docs
-```
+~~~
 
-Затем выполните:
+Переиндексация через CLI:
 
-```bash
-python -m rag_assistant.main ingest
-```
-
-`ingest`:
-
-1. Создает коллекцию в Qdrant, если ее нет.
-2. Загружает документы из `rag_assistant/docs`.
-3. Делит документы на чанки.
-4. Создает embeddings только по `chunk["text"]`.
-5. Сохраняет в Qdrant:
-
-```python
-{
-    "text": "...",
-    "source": "fast.md",
-    "chunk_id": 3
-}
-```
-
-`ingest` не удаляет коллекцию автоматически.
-
-## Задать Вопрос Через CLI
-
-```bash
-python -m rag_assistant.main ask "что такое FastAPI?"
-```
-
-`ask`:
-
-1. Проверяет, что коллекция существует.
-2. Создает embedding вопроса.
-3. Ищет похожие чанки в Qdrant.
-4. Фильтрует чанки по `min_score`.
-5. Отправляет контекст и вопрос в LLM.
-6. Печатает ответ и источники.
-
-Пример вывода:
-
-```text
-=== ANSWER ===
-
-FastAPI - это современный высокопроизводительный веб-фреймворк для Python...
-
-=== SOURCES ===
-- fast.md, 2
-- fast.md, 3
-```
-
-## Переиндексация
-
-```bash
+~~~bash
 python -m rag_assistant.main reindex
-```
+~~~
 
-`reindex`:
+Переиндексация через API:
 
-1. Удаляет существующую коллекцию, если она есть.
-2. Создает коллекцию заново.
-3. Повторно индексирует документы из `rag_assistant/docs`.
+~~~bash
+curl -X POST http://localhost:8000/reindex
+~~~
 
-Используйте `reindex`, когда документы изменились или нужно полностью
-пересобрать векторную базу.
+## CLI
 
-## Запуск FastAPI
+~~~bash
+python -m rag_assistant.main ask "что такое FastAPI?" --retrieval-mode dense
+python -m rag_assistant.main ask "что такое FastAPI?" --retrieval-mode bm25
+python -m rag_assistant.main ask "что такое FastAPI?" --retrieval-mode hybrid
+python -m rag_assistant.main ask "что такое FastAPI?" --retrieval-mode hybrid_rerank
+~~~
 
-После установки зависимостей и запуска Qdrant:
+## API
 
-```bash
-uvicorn rag_assistant.api:app --reload
-```
+### GET /health
 
-API будет доступен по адресу:
+Проверяет состояние сервиса и имя коллекции.
 
-```text
-http://127.0.0.1:8000
-```
+### POST /ask
 
-Swagger UI:
+Пример запроса:
 
-```text
-http://127.0.0.1:8000/docs
-```
-
-### `GET /health`
-
-Проверяет, что API запущен:
-
-```bash
-curl http://127.0.0.1:8000/health
-```
+~~~json
+{
+  "query": "Что такое FastAPI?",
+  "retrieval_mode": "hybrid"
+}
+~~~
 
 Пример ответа:
 
-```json
+~~~json
 {
-  "status": "ok",
-  "collection": "rag_assistant_docs"
+  "answer": "...",
+  "sources": [
+    {"source": "fast.md", "chunk_id": 2}
+  ]
 }
-```
+~~~
 
-### `POST /ask`
+Поддерживаемые режимы: 'dense', 'bm25', 'hybrid', 'hybrid_rerank'.
 
-Задает вопрос по уже проиндексированной коллекции:
+## Evaluation
 
-```bash
-curl -X POST http://127.0.0.1:8000/ask ^
-  -H "Content-Type: application/json" ^
-  -d "{\"query\":\"что такое FastAPI?\"}"
-```
+Датасет из 30 вопросов находится в:
 
-Пример ответа:
+~~~text
+evaluation/questions.json
+~~~
 
-```json
-{
-  "answer": "FastAPI - это современный веб-фреймворк для Python..."
-}
-```
+Каждый вопрос содержит эталонный документ. Оценка выполняется по 'source', а не
+по фиксированному 'chunk_id', потому что при изменении 'chunk_size' границы
+чанков меняются.
 
-### `POST /reindex`
+- 'Recall@k' — найден ли релевантный документ среди первых 'k' результатов;
+- 'MRR' — насколько высоко в выдаче находится первый релевантный результат.
 
-Переиндексирует документы через API:
+### Быстрый запуск локальным Python
 
-```bash
-curl -X POST http://127.0.0.1:8000/reindex
-```
+Qdrant должен работать в Docker, а в '.env' должны быть:
 
-## Настройки По Умолчанию
+~~~env
+QDRANT_HOST=localhost
+QDRANT_PORT=6333
+~~~
 
-В `config.py` заданы параметры:
+~~~powershell
+.\venv\Scripts\python.exe evaluation\evaluate_retrieval.py --modes hybrid --chunk-sizes 100
+~~~
 
-```python
-vector_size: int = 384
-chunk_size: int = 100
-chunk_overlap: int = 20
-top_k: int = 5
-min_score: float = 0.5
-```
+### Сравнение hybrid и reranker
 
-Их можно переопределить через `.env`.
+~~~powershell
+.\venv\Scripts\python.exe evaluation\evaluate_retrieval.py --modes hybrid,hybrid_rerank --chunk-sizes 100,200
+~~~
 
-## Почему Docker Compose
+### Запуск оценки в Docker
 
-`docker-compose.yml` нужен, чтобы описать инфраструктуру проекта в файле, а не
-запоминать длинные `docker run` команды.
+~~~bash
+docker compose exec api python -m evaluation.evaluate_retrieval
+~~~
 
-Преимущества:
+Полное сравнение всех режимов и размеров чанков:
 
-- Qdrant запускается одной командой.
-- Порты и volume описаны явно.
-- Данные сохраняются между перезапусками.
-- Другой разработчик может поднять окружение без ручной настройки.
-- В будущем легко добавить другие сервисы: API, Redis, PostgreSQL.
+~~~bash
+docker compose exec api python -m evaluation.evaluate_retrieval --modes dense,bm25,hybrid,hybrid_rerank --chunk-sizes 80,100,150,200
+~~~
 
+Результаты печатаются в консоль и сохраняются в:
 
+~~~text
+evaluation/results.json
+~~~
+
+По умолчанию сравниваются 'hybrid' и 'hybrid_rerank' для 'chunk_size=100' и
+'chunk_size=200'. Скрипт создаёт временные Qdrant-коллекции и удаляет их после
+проверки, поэтому основная коллекция приложения не изменяется.
+
+## Локальный запуск без Docker API
+
+Если Qdrant запущен через Docker, но FastAPI запускается из local virtualenv:
+
+~~~powershell
+.\venv\Scripts\python.exe -m uvicorn rag_assistant.api:app --reload
+~~~
+
+В этом случае API доступен по адресу 'http://localhost:8000/'.
+
+При запуске API внутри Docker используйте 'QDRANT_HOST=qdrant', а при локальном
+запуске — 'QDRANT_HOST=localhost'.

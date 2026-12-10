@@ -7,15 +7,18 @@ settings = Settings()
 
 MODEL_NAME = settings.model_name
 
-def extract_context(results, min_score: float = 0.5) -> str:
+def extract_context(results, min_score: float | None = None) -> str:
     """
     Извлекает только релевантные чанки.
     """
     chunks = []
 
-    for point in results.points:
-        if point.score >= min_score:
-            text = point.payload.get("text", "")
+    points = results.points if hasattr(results, "points") else results
+    for point in points:
+        score = getattr(point, "score", None)
+        if min_score is None or score is None or score >= min_score:
+            payload = getattr(point, "payload", None) or {}
+            text = payload.get("text", getattr(point, "text", ""))
             chunks.append(text)
 
     return "\n\n".join(chunks)
@@ -77,9 +80,11 @@ def generate_answer(query: str, context: str, api_key: str) -> str | None:
     
 def extract_sources(results) -> list[dict]:
     sources = []
-    for point in results.points:
-        source = point.payload.get("source")
-        chunk_id = point.payload.get("chunk_id")
+    points = results.points if hasattr(results, "points") else results
+    for point in points:
+        payload = getattr(point, "payload", None) or {}
+        source = payload.get("source", getattr(point, "source", None))
+        chunk_id = payload.get("chunk_id", getattr(point, "chunk_id", None))
 
         source_data = {
             "source": source,

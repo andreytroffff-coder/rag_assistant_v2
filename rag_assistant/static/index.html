@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RAG Assistant</title>
+    <style>
+        :root {
+            --blue: #1769aa;
+            --dark-blue: #0d3b66;
+            --light-blue: #eaf4ff;
+            --border: #c9dff2;
+            --text: #17324d;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            font-family: Arial, sans-serif;
+            color: var(--text);
+            background: linear-gradient(135deg, #f8fcff, #e8f3ff);
+        }
+
+        header {
+            padding: 28px 20px;
+            color: white;
+            background: linear-gradient(135deg, var(--dark-blue), var(--blue));
+        }
+
+        header .container,
+        main {
+            max-width: 1000px;
+            margin: 0 auto;
+        }
+
+        header h1 {
+            margin: 0 0 8px;
+        }
+
+        header p {
+            margin: 0;
+            opacity: 0.9;
+        }
+
+        main {
+            padding: 28px 20px 50px;
+        }
+
+        .layout {
+            display: grid;
+            grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+            gap: 20px;
+        }
+
+        .card {
+            padding: 22px;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: white;
+            box-shadow: 0 8px 24px rgba(13, 59, 102, 0.08);
+        }
+
+        h2,
+        h3 {
+            margin-top: 0;
+            color: var(--dark-blue);
+        }
+
+        textarea {
+            width: 100%;
+            min-height: 140px;
+            padding: 13px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            outline: none;
+            resize: vertical;
+            color: var(--text);
+            font: inherit;
+        }
+
+        textarea:focus,
+        select:focus {
+            border-color: var(--blue);
+            box-shadow: 0 0 0 3px var(--light-blue);
+        }
+
+        select,
+        button {
+            margin-top: 12px;
+            padding: 10px 14px;
+            border-radius: 7px;
+            font: inherit;
+        }
+
+        select {
+            border: 1px solid var(--border);
+            color: var(--text);
+            background: white;
+        }
+
+        button {
+            border: 1px solid var(--blue);
+            color: white;
+            background: var(--blue);
+            cursor: pointer;
+        }
+
+        button.secondary {
+            color: var(--blue);
+            background: white;
+        }
+
+        button.danger {
+            border-color: #b94a48;
+            background: #b94a48;
+        }
+
+        button:hover {
+            filter: brightness(0.94);
+        }
+
+        button:disabled {
+            cursor: wait;
+            opacity: 0.6;
+        }
+
+        .actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .status {
+            min-height: 24px;
+            margin-top: 14px;
+            color: #557089;
+        }
+
+        .error {
+            color: #b00020;
+        }
+
+        .timer {
+            display: inline-block;
+            margin-top: 12px;
+            padding: 7px 10px;
+            border-radius: 6px;
+            color: var(--dark-blue);
+            background: var(--light-blue);
+            font-size: 14px;
+        }
+
+        #answer {
+            min-height: 80px;
+            white-space: pre-wrap;
+            line-height: 1.55;
+        }
+
+        li {
+            margin-bottom: 8px;
+            line-height: 1.4;
+        }
+
+        .mode {
+            margin-bottom: 16px;
+            padding: 12px;
+            border-left: 4px solid var(--blue);
+            background: var(--light-blue);
+        }
+
+        .mode strong {
+            color: var(--dark-blue);
+        }
+
+        @media (max-width: 760px) {
+            .layout {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="container">
+            <h1>RAG Assistant</h1>
+            <p>Поиск по документам и генерация ответа на основе найденного контекста</p>
+        </div>
+    </header>
+
+    <main>
+        <div class="layout">
+            <section>
+                <div class="card">
+                    <h2>Задать вопрос</h2>
+
+                    <textarea id="query" placeholder="Например: как запустить Qdrant?"></textarea>
+
+                    <div>
+                        <label for="retrieval-mode">Режим поиска:</label>
+                        <select id="retrieval-mode">
+                            <option value="hybrid">Hybrid</option>
+                            <option value="dense">Dense</option>
+                            <option value="bm25">BM25</option>
+                            <option value="hybrid_rerank">Hybrid + Reranker</option>
+                        </select>
+                    </div>
+
+                    <div class="actions">
+                        <button id="ask-button">Задать вопрос</button>
+                        <button id="health-button" class="secondary">Проверить сервис</button>
+                        <button id="reindex-button" class="danger">Переиндексировать</button>
+                    </div>
+
+                    <div id="status" class="status"></div>
+                    <div id="timer" class="timer">Время ответа: —</div>
+                </div>
+
+                <div class="card" style="margin-top: 20px">
+                    <h2>Ответ</h2>
+                    <div id="answer">Ответ появится здесь.</div>
+                </div>
+
+                <div class="card" style="margin-top: 20px">
+                    <h2>Источники</h2>
+                    <ul id="sources">
+                        <li>Источники появятся после ответа.</li>
+                    </ul>
+                </div>
+            </section>
+
+            <aside class="card">
+                <h2>Как пользоваться</h2>
+                <p>
+                    Введите вопрос по содержимому документов и выберите режим поиска.
+                    После этого нажмите «Задать вопрос».
+                </p>
+
+                <div class="mode">
+                    <strong>Dense</strong><br>
+                    Семантический поиск по embeddings. Находит похожие по смыслу
+                    фрагменты, даже если формулировка отличается.
+                </div>
+
+                <div class="mode">
+                    <strong>BM25</strong><br>
+                    Ключевой поиск. Хорошо работает с точными названиями, терминами,
+                    именами файлов и параметрами конфигурации.
+                </div>
+
+                <div class="mode">
+                    <strong>Hybrid</strong><br>
+                    Объединяет Dense и BM25 через RRF. Это основной рекомендуемый режим:
+                    он учитывает и смысл вопроса, и точные совпадения слов.
+                </div>
+
+                <div class="mode">
+                    <strong>Hybrid + Reranker</strong><br>
+                    Сначала выполняет Hybrid-поиск, затем дополнительно пересортировывает
+                    найденные фрагменты reranker-моделью. Обычно точнее, но медленнее.
+                </div>
+
+                <h3>Дополнительные кнопки</h3>
+                <ul>
+                    <li><strong>Проверить сервис</strong> проверяет доступность API и коллекции.</li>
+                    <li><strong>Переиндексировать</strong> заново читает документы из <code>rag_assistant/docs</code>.</li>
+                </ul>
+            </aside>
+        </div>
+    </main>
+
+    <script>
+        const queryInput = document.getElementById("query");
+        const modeInput = document.getElementById("retrieval-mode");
+        const askButton = document.getElementById("ask-button");
+        const healthButton = document.getElementById("health-button");
+        const reindexButton = document.getElementById("reindex-button");
+        const statusElement = document.getElementById("status");
+        const timerElement = document.getElementById("timer");
+        const answerElement = document.getElementById("answer");
+        const sourcesElement = document.getElementById("sources");
+
+        let timerId = null;
+        let requestStartedAt = 0;
+
+        function setStatus(message, isError = false) {
+            statusElement.textContent = message;
+            statusElement.className = isError ? "status error" : "status";
+        }
+
+        function setBusy(button, value) {
+            button.disabled = value;
+        }
+
+        function startTimer() {
+            requestStartedAt = performance.now();
+            timerElement.textContent = "Время ответа: 0.0 с";
+            timerId = setInterval(() => {
+                const seconds = (performance.now() - requestStartedAt) / 1000;
+                timerElement.textContent = `Время ответа: ${seconds.toFixed(1)} с`;
+            }, 100);
+        }
+
+        function stopTimer() {
+            if (timerId !== null) {
+                clearInterval(timerId);
+                timerId = null;
+            }
+
+            const seconds = (performance.now() - requestStartedAt) / 1000;
+            timerElement.textContent = `Время ответа: ${seconds.toFixed(2)} с`;
+        }
+
+        function showSources(sources) {
+            sourcesElement.innerHTML = "";
+
+            if (!sources || sources.length === 0) {
+                sourcesElement.innerHTML = "<li>Источники не найдены.</li>";
+                return;
+            }
+
+            sources.forEach((source) => {
+                const item = document.createElement("li");
+                item.textContent = `${source.source}, chunk ${source.chunk_id}`;
+                sourcesElement.appendChild(item);
+            });
+        }
+
+        askButton.addEventListener("click", async () => {
+            const query = queryInput.value.trim();
+
+            if (!query) {
+                setStatus("Введите вопрос", true);
+                return;
+            }
+
+            setBusy(askButton, true);
+            setStatus("Ищу ответ...");
+            answerElement.textContent = "";
+            showSources([]);
+            startTimer();
+
+            try {
+                const response = await fetch("/ask", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        query: query,
+                        retrieval_mode: modeInput.value
+                    })
+                });
+
+                const data = await response.json();
+                if (!response.ok) {
+                    throw new Error(data.detail || "Ошибка сервера");
+                }
+
+                answerElement.textContent = data.answer || "Ответ не найден";
+                showSources(data.sources);
+                setStatus("Готово");
+            } catch (error) {
+                setStatus(error.message, true);
+            } finally {
+                stopTimer();
+                setBusy(askButton, false);
+            }
+        });
+
+        healthButton.addEventListener("click", async () => {
+            setBusy(healthButton, true);
+            setStatus("Проверяю сервис...");
+
+            try {
+                const response = await fetch("/health");
+                const data = await response.json();
+                setStatus(`Статус: ${data.status}, коллекция: ${data.collection}`);
+            } catch (error) {
+                setStatus("Сервис недоступен", true);
+            } finally {
+                setBusy(healthButton, false);
+            }
+        });
+
+        reindexButton.addEventListener("click", async () => {
+            if (!confirm("Пересоздать индекс документов?")) {
+                return;
+            }
+
+            setBusy(reindexButton, true);
+            setStatus("Переиндексация...");
+
+            try {
+                const response = await fetch("/reindex", { method: "POST" });
+                const data = await response.json();
+                if (!response.ok) {
+                    throw new Error(data.detail || "Ошибка переиндексации");
+                }
+                setStatus(`Готово. Загружено чанков: ${data.chunks_uploaded}`);
+            } catch (error) {
+                setStatus(error.message, true);
+            } finally {
+                setBusy(reindexButton, false);
+            }
+        });
+    </script>
+</body>
+</html>
