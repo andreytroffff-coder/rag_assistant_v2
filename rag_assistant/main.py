@@ -1,6 +1,10 @@
 import argparse
 import logging
 
+from rag_assistant.runtime import configure_runtime_logging
+
+configure_runtime_logging()
+
 import qdrant_client
 from qdrant_client.models import Distance, VectorParams
 from sentence_transformers import SentenceTransformer
@@ -8,10 +12,10 @@ from sentence_transformers import SentenceTransformer
 from rag_assistant.config import Settings
 from rag_assistant.ingest import load_documents, split_documents, upload_to_qdrant
 from rag_assistant.llm import extract_context, generate_answer, extract_sources
-from rag_assistant.retriever import create_query_embedding, search_qdrant
+from rag_assistant.retriever import QdrantRetriever
 
 logging.basicConfig(
-    level=logging.INFO,
+    level=logging.WARNING,
     format="%(asctime)s - %(levelname)s - %(message)s"
 )
 
@@ -80,22 +84,15 @@ def ingest_documents(client, model, settings):
     logger.info("Documents uploaded successfully")
 
 
-def ask_question(client, model, settings, query):
+def ask_question(client, model, settings, query, retrieval_mode=None):
     if not client.collection_exists(settings.collection_name):
         raise RuntimeError("Collection does not exist. Run ingest or reindex first.")
 
-    query_embedding = create_query_embedding(
-        model,
-        query
-    )
-    results = search_qdrant(
-        client,
-        settings.collection_name,
-        query_embedding,
-        top_k=settings.top_k
-    )
+    retriever = QdrantRetriever(client, model, settings)
+    mode = retrieval_mode or settings.retrieval_mode
+    results = retriever.retrieve(query, mode=mode, top_k=settings.top_k)
 
-    context = extract_context(results, min_score=settings.min_score)
+    context = extract_context(results)
     answer = generate_answer(query, context, settings.llm_api_key)
     sources = extract_sources(results)
     
@@ -110,6 +107,12 @@ def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["ingest", "ask", "reindex"])
     parser.add_argument("query", nargs="?", default=DEMO_QUERY)
+    parser.add_argument(
+        "--retrieval-mode",
+        choices=["dense", "bm25", "hybrid", "hybrid_rerank"],
+        default=None,
+        help="Retrieval baseline or enhanced pipeline",
+    )
     return parser.parse_args()
 
 
@@ -127,7 +130,7 @@ def main():
             reindex_collection(client, settings)
             ingest_documents(client, model, settings)
         elif args.command == "ask":
-            ask_question(client, model, settings, args.query)
+            ask_question(client, model, settings, args.query, args.retrieval_mode)
     except Exception as e:
         logger.exception(f"Application error: {e}")
 

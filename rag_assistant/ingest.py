@@ -22,6 +22,8 @@ def load_documents(directory: str):
     for file in pathlib.Path(directory).glob("**/*"):
         if file.is_file():
             text = clean_text(file)
+            if not text:
+                continue
             documents.append({
                     "source": file.name,
                     "text": text
